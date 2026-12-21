@@ -70,17 +70,26 @@ async function signal(pair) {
 }
 
 async function order(symbol, side, notionalUsd, price) {
-  state.seq += 1; save();
-  const qty = Math.abs(notionalUsd) / price;
-  const body = {
-    client_order_id: `mf1.${COMMIT8}.${state.seq}`,
-    symbol, asset_class: "crypto", side, type: "market",
-    qty: qty.toFixed(6), time_in_force: "gtc",
-  };
-  const accepted = await venue("/v1/orders", { method: "POST", body: JSON.stringify(body) });
-  console.log(new Date().toISOString(), side, symbol, "$" + Math.abs(notionalUsd).toFixed(0),
-    body.client_order_id, accepted.order?.status || "accepted");
-  return accepted;
+  // The venue caps an order at 10% of the last minute's traded volume;
+  // halve and retry (refusals are not accepted orders) until it fits.
+  let size = Math.abs(notionalUsd);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    state.seq += 1; save();
+    const body = {
+      client_order_id: `mf1.${COMMIT8}.${state.seq}`,
+      symbol, asset_class: "crypto", side, type: "market",
+      qty: (size / price).toFixed(6), time_in_force: "gtc",
+    };
+    try {
+      const accepted = await venue("/v1/orders", { method: "POST", body: JSON.stringify(body) });
+      console.log(new Date().toISOString(), side, symbol, "$" + size.toFixed(0),
+        body.client_order_id, accepted.order?.status || "accepted");
+      return accepted;
+    } catch (e) {
+      if (!/volume_cap/.test(e.message) || size < 30) throw e;
+      size /= 2;
+    }
+  }
 }
 
 async function cycle() {
@@ -107,7 +116,8 @@ async function cycle() {
     // and steadily accumulates tagged fills.
     delta = Math.max(-SLICE_USD, Math.min(SLICE_USD, delta));
     if (Math.abs(delta) < 20) continue;
-    await order(symbol, delta > 0 ? "buy" : "sell", delta, price);
+    try { await order(symbol, delta > 0 ? "buy" : "sell", delta, price); }
+    catch (e) { console.error(new Date().toISOString(), symbol, e.message); }
   }
 }
 
