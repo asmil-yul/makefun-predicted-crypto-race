@@ -27,8 +27,8 @@ const BOOK = {
   "ETH-USD": ["ETHUSD", 0.03],
   "SOL-USD": ["SOLUSD", 0.02],
 };
-const SLICE_USD = 1200;      // max notional per order slice (fills gate + entry smoothing)
-const MIN_TRADE_USD = 150;   // ignore dust rebalances
+const SLICE_USD = 250;       // max notional per order slice (fills gate + entry smoothing)
+const MIN_TRADE_USD = 120;   // ignore dust rebalances
 const FLATTEN_MS = 25 * 60 * 1000;
 
 let state = { seq: 0 };
@@ -94,8 +94,11 @@ async function cycle() {
   for (const [symbol, [pair, maxFrac]] of Object.entries(BOOK)) {
     const { score, price } = await signal(pair);
     if (!price) continue;
-    // Shorts get half size: downtrend bounces are sharper than sell-offs.
-    const target = flatten ? 0 : equity * maxFrac * (score >= 0 ? score : score * 0.55);
+    // Crypto here is cash-only (no shorts). A small always-on sleeve
+    // (18% of max) keeps the bot in the race and clearing the fills gate;
+    // the trend overlay scales it up only when the signal is positive.
+    const frac = maxFrac * (0.18 + 0.82 * Math.max(0, score));
+    const target = flatten ? 0 : equity * frac;
     const held = (positions.get(symbol) || 0) * price;
     let delta = target - held;
     if (Math.abs(delta) < MIN_TRADE_USD && !flatten) continue;
